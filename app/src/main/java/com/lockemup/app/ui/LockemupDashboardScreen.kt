@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -129,6 +131,7 @@ fun LockemupDashboardScreen(
 ) {
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
 
     Box(
         modifier = Modifier
@@ -502,6 +505,47 @@ fun LockemupDashboardScreen(
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
+                        }
+                    }
+
+                    // Credit & GitHub Footer
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Lockemup v1.0 · Made by 2izky",
+                            fontFamily = TtInterphases,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = InkSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(GlassWhite)
+                                .border(1.dp, GlassBorderLight, RoundedCornerShape(50))
+                                .clickable { uriHandler.openUri("https://github.com/2izky") }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "github.com/2izky",
+                                fontFamily = TtInterphases,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = InkPrimary
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "Buka GitHub",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
                         }
                     }
                 }
