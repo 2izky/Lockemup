@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lockemup</string>
+    <string name="accessibility_service_label">Lockemup Anti-Doomscroll</string>
+    <string name="accessibility_service_description">Mendeteksi aktivitas doom scrolling terus-menerus di aplikasi pilihanmu dan mengaktifkan layar istirahat otomatis saat batas waktu tercapai. Lockemup tidak membaca isi pesan atau kata sandi.</string>
+</resources>
