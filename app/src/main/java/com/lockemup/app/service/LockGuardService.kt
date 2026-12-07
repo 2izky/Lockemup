@@ -16,7 +16,8 @@ import kotlin.math.ceil
 
 /**
  * Foreground service that enforces the 10-minute cooldown lock overlay until expiration.
- * Survives app closure and can be restarted on device boot.
+ * Switches smoothly between FULLSCREEN lock and compact floating EMERGENCY_PILL banner
+ * while the user is using the Phone/Dialer app.
  */
 class LockGuardService : Service() {
 
@@ -26,7 +27,8 @@ class LockGuardService : Service() {
 
     private var lockUntilEpochMs: Long = 0L
     private var totalLockDurationMs: Long = 10 * 60 * 1000L
-    private var pausedForEmergency: Boolean = false
+    private var inEmergencyMode: Boolean = false
+    private var emergencyGraceUntilMs: Long = 0L
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -37,15 +39,20 @@ class LockGuardService : Service() {
                 return
             }
 
-            if (!pausedForEmergency) {
-                if (!overlayManager.isShowing) {
-                    overlayManager.show(totalLockDurationMs, remaining)
+            if (inEmergencyMode) {
+                if (overlayManager.currentMode != LockOverlayManager.Mode.EMERGENCY_PILL) {
+                    overlayManager.showEmergencyBanner(totalLockDurationMs, remaining)
+                } else {
+                    overlayManager.updateCountdown(remaining)
+                }
+            } else {
+                if (overlayManager.currentMode != LockOverlayManager.Mode.FULLSCREEN) {
+                    overlayManager.showFullscreen(totalLockDurationMs, remaining)
                 } else {
                     overlayManager.updateCountdown(remaining)
                 }
             }
 
-            // Update foreground notification & shared UI state
             val formatted = formatDuration(remaining)
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager?.notify(
@@ -68,27 +75,55 @@ class LockGuardService : Service() {
     override fun onCreate() {
         super.onCreate()
         prefs = LockemupPreferences(this)
-        overlayManager = LockOverlayManager(this) {
-            pausedForEmergency = true
-            overlayManager.hide()
-        }
+        overlayManager = LockOverlayManager(
+            context = this,
+            onEmergencyRequested = {
+                val now = System.currentTimeMillis()
+                inEmergencyMode = true
+                // 2.5s grace window while Android launches the Phone/Dialer app
+                emergencyGraceUntilMs = now + 2500L
+                val remaining = (lockUntilEpochMs - now).coerceAtLeast(0L)
+                if (remaining > 0L) {
+                    overlayManager.showEmergencyBanner(totalLockDurationMs, remaining)
+                }
+            },
+            onReturnToLockRequested = {
+                val now = System.currentTimeMillis()
+                inEmergencyMode = false
+                emergencyGraceUntilMs = 0L
+                val remaining = (lockUntilEpochMs - now).coerceAtLeast(0L)
+                if (remaining > 0L) {
+                    overlayManager.showFullscreen(totalLockDurationMs, remaining)
+                } else {
+                    finishLock()
+                }
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val now = System.currentTimeMillis()
+
         when (intent?.action) {
             ACTION_PAUSE_FOR_EMERGENCY -> {
-                pausedForEmergency = true
-                overlayManager.hide()
+                inEmergencyMode = true
+                val remaining = (prefs.lockUntilEpochMs - now).coerceAtLeast(0L)
+                if (remaining > 0L) {
+                    overlayManager.showEmergencyBanner(totalLockDurationMs, remaining)
+                }
                 return START_STICKY
             }
 
             ACTION_RESUME_OVERLAY -> {
-                pausedForEmergency = false
-                val now = System.currentTimeMillis()
+                // Don't snap back to fullscreen while Phone app is still launching
+                if (inEmergencyMode && now < emergencyGraceUntilMs) {
+                    return START_STICKY
+                }
+                inEmergencyMode = false
                 lockUntilEpochMs = prefs.lockUntilEpochMs
                 val remaining = lockUntilEpochMs - now
                 if (remaining > 0L) {
-                    overlayManager.show(totalLockDurationMs, remaining)
+                    overlayManager.showFullscreen(totalLockDurationMs, remaining)
                 } else {
                     finishLock()
                 }
@@ -96,7 +131,6 @@ class LockGuardService : Service() {
             }
 
             else -> {
-                val now = System.currentTimeMillis()
                 val requestedUntil = intent?.getLongExtra(EXTRA_LOCK_UNTIL_EPOCH_MS, 0L) ?: 0L
                 val requestedDuration = intent?.getLongExtra(EXTRA_TOTAL_DURATION_MS, 0L) ?: 0L
 
@@ -112,10 +146,11 @@ class LockGuardService : Service() {
                 } else {
                     (lockUntilEpochMs - now).coerceAtLeast(1000L)
                 }
-                pausedForEmergency = false
+                inEmergencyMode = false
+                emergencyGraceUntilMs = 0L
 
                 startForegroundCompat(formatDuration(lockUntilEpochMs - now))
-                overlayManager.show(totalLockDurationMs, lockUntilEpochMs - now)
+                overlayManager.showFullscreen(totalLockDurationMs, lockUntilEpochMs - now)
 
                 handler.removeCallbacks(tickRunnable)
                 handler.post(tickRunnable)

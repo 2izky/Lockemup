@@ -28,6 +28,7 @@ class DoomScrollAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
 
     private var lastScrollEventTimeMs: Long = 0L
+    private var defaultDialerPackage: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -69,6 +70,9 @@ class DoomScrollAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         prefs = LockemupPreferences(this)
+        defaultDialerPackage = packageManager
+            .resolveActivity(Intent(Intent.ACTION_DIAL), 0)
+            ?.activityInfo?.packageName
         LockemupStateHolder.setAccessibilityRunning(true)
 
         val now = System.currentTimeMillis()
@@ -97,13 +101,16 @@ class DoomScrollAccessibilityService : AccessibilityService() {
 
         syncConfigFromPrefs(now)
 
-        // Enforce active cooldown lock and prevent Settings bypass (while allowing Emergency Dialer)
+        // Enforce active cooldown lock and prevent Settings bypass (while allowing Phone/Dialer)
         if (prefs.isCurrentlyLocked(now)) {
-            if (!isEmergencyAllowedPackage(pkg)) {
-                if (pkg == SETTINGS_PACKAGE) {
-                    performGlobalAction(GLOBAL_ACTION_HOME)
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                if (pkg == SYSTEM_UI_PACKAGE || pkg == packageName) return
+                if (!isEmergencyAllowedPackage(pkg)) {
+                    if (pkg == SETTINGS_PACKAGE) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                    LockGuardService.resumeOverlayAfterEmergency(this)
                 }
-                LockGuardService.resumeOverlayAfterEmergency(this)
             }
             return
         }
@@ -197,10 +204,12 @@ class DoomScrollAccessibilityService : AccessibilityService() {
     }
 
     private fun isEmergencyAllowedPackage(packageName: String): Boolean {
-        return packageName in EMERGENCY_PACKAGES ||
+        return packageName == defaultDialerPackage ||
+            packageName in EMERGENCY_PACKAGES ||
             packageName.contains("dialer", ignoreCase = true) ||
             packageName.contains("incallui", ignoreCase = true) ||
-            packageName.contains("telecom", ignoreCase = true)
+            packageName.contains("telecom", ignoreCase = true) ||
+            packageName.contains("telephony", ignoreCase = true)
     }
 
     companion object {
@@ -212,6 +221,10 @@ class DoomScrollAccessibilityService : AccessibilityService() {
             "com.android.dialer",
             "com.google.android.dialer",
             "com.samsung.android.dialer",
+            "com.samsung.android.app.contacts",
+            "com.samsung.android.incallui",
+            "com.samsung.android.app.telephonyui",
+            "com.android.contacts",
             "com.android.phone",
             "com.android.emergency",
             "com.android.server.telecom",

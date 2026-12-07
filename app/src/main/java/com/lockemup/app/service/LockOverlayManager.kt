@@ -6,7 +6,6 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.TypedValue
@@ -24,13 +23,19 @@ import com.lockemup.app.R
 import kotlin.math.ceil
 
 /**
- * Displays a full-screen, non-dismissible cooldown overlay using SYSTEM_ALERT_WINDOW.
- * Styled with frosted pastel glassmorphism and TT Interphases Pro typography.
+ * Displays the cooldown lock overlay using SYSTEM_ALERT_WINDOW in two modes:
+ * 1. FULLSCREEN: non-dismissible frosted glassmorphism lock screen.
+ * 2. EMERGENCY_PILL: compact non-blocking floating glass banner at the top of the screen
+ *    while the user is inside the Phone/Dialer app, so they can dial freely while seeing
+ *    the remaining lock timer.
  */
 class LockOverlayManager(
     private val context: Context,
-    private val onEmergencyRequested: () -> Unit
+    private val onEmergencyRequested: () -> Unit,
+    private val onReturnToLockRequested: () -> Unit
 ) {
+    enum class Mode { NONE, FULLSCREEN, EMERGENCY_PILL }
+
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private var rootView: View? = null
@@ -38,51 +43,98 @@ class LockOverlayManager(
     private var progressBar: ProgressBar? = null
     private var totalLockDurationMs: Long = 10 * 60 * 1000L
 
+    var currentMode: Mode = Mode.NONE
+        private set
+
     val isShowing: Boolean
         get() = rootView != null
 
-    fun show(totalDurationMs: Long, remainingMs: Long) {
+    fun showFullscreen(totalDurationMs: Long, remainingMs: Long) {
         if (!Settings.canDrawOverlays(context)) return
         totalLockDurationMs = totalDurationMs.coerceAtLeast(1000L)
 
-        if (rootView == null) {
-            val view = buildOverlayView()
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WindowManager.LayoutParams.TYPE_PHONE
-                },
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.CENTER
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    // Enable native Android 12+ glassmorphism blur behind the overlay window!
-                    flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                    blurBehindRadius = 60
-                }
-            }
+        if (currentMode == Mode.FULLSCREEN && rootView != null) {
+            updateCountdown(remainingMs)
+            return
+        }
 
-            try {
-                windowManager.addView(view, params)
-                rootView = view
-            } catch (_: Exception) {
-                rootView = null
-                return
+        hide()
+
+        val view = buildFullscreenView()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                blurBehindRadius = 60
             }
         }
 
-        updateCountdown(remainingMs)
+        try {
+            windowManager.addView(view, params)
+            rootView = view
+            currentMode = Mode.FULLSCREEN
+            updateCountdown(remainingMs)
+        } catch (_: Exception) {
+            rootView = null
+            currentMode = Mode.NONE
+        }
+    }
+
+    fun showEmergencyBanner(totalDurationMs: Long, remainingMs: Long) {
+        if (!Settings.canDrawOverlays(context)) return
+        totalLockDurationMs = totalDurationMs.coerceAtLeast(1000L)
+
+        if (currentMode == Mode.EMERGENCY_PILL && rootView != null) {
+            updateCountdown(remainingMs)
+            return
+        }
+
+        hide()
+
+        val dp = { value: Int ->
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value.toFloat(),
+                context.resources.displayMetrics
+            ).toInt()
+        }
+
+        val view = buildEmergencyBannerView()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayWindowType(),
+            // Non-focusable & non-touch-modal so the Phone/Dialer app underneath is 100% usable!
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(46)
+        }
+
+        try {
+            windowManager.addView(view, params)
+            rootView = view
+            currentMode = Mode.EMERGENCY_PILL
+            updateCountdown(remainingMs)
+        } catch (_: Exception) {
+            rootView = null
+            currentMode = Mode.NONE
+        }
     }
 
     fun updateCountdown(remainingMs: Long) {
@@ -90,7 +142,12 @@ class LockOverlayManager(
         val totalSeconds = ceil(clamped / 1000.0).toLong()
         val minutes = totalSeconds / 60
         val seconds = totalSeconds % 60
-        timerTextView?.text = String.format("%02d:%02d", minutes, seconds)
+        val formatted = String.format("%02d:%02d", minutes, seconds)
+
+        timerTextView?.text = when (currentMode) {
+            Mode.EMERGENCY_PILL -> "Mode Istirahat · $formatted"
+            else -> formatted
+        }
 
         val progress = if (totalLockDurationMs > 0L) {
             (((totalLockDurationMs - clamped).toFloat() / totalLockDurationMs.toFloat()) * 1000f)
@@ -112,10 +169,81 @@ class LockOverlayManager(
             rootView = null
             timerTextView = null
             progressBar = null
+            currentMode = Mode.NONE
         }
     }
 
-    private fun buildOverlayView(): View {
+    private fun overlayWindowType(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    private fun buildEmergencyBannerView(): View {
+        val dp = { value: Int ->
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value.toFloat(),
+                context.resources.displayMetrics
+            ).toInt()
+        }
+
+        val fontSemiBold = ResourcesCompat.getFont(context, R.font.tt_interphases_demibold) ?: Typeface.DEFAULT_BOLD
+        val fontMonoBold = ResourcesCompat.getFont(context, R.font.tt_interphases_mono_bold) ?: Typeface.MONOSPACE
+
+        val pill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E60E0E11"))
+                cornerRadius = dp(50).toFloat()
+                setStroke(dp(1), Color.parseColor("#66FFFFFF"))
+            }
+            elevation = dp(10).toFloat()
+        }
+
+        val dot = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#FFF0CBFF"))
+            }
+        }
+
+        val timerText = TextView(context).apply {
+            text = "Mode Istirahat · 10:00"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = fontMonoBold
+        }.also { timerTextView = it }
+
+        val backToLockBtn = TextView(context).apply {
+            text = "Kunci"
+            setTextColor(Color.parseColor("#FF141417"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = fontSemiBold
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FFF0CBFF"))
+                cornerRadius = dp(50).toFloat()
+            }
+            setOnClickListener { onReturnToLockRequested() }
+        }
+
+        pill.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
+        pill.addView(timerText, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(12) })
+        pill.addView(backToLockBtn)
+
+        return pill
+    }
+
+    private fun buildFullscreenView(): View {
         val dp = { value: Int ->
             TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
@@ -137,7 +265,6 @@ class LockOverlayManager(
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            // Soft frosted pastel-gradient glass backdrop (translucent so Android 12+ blur-behind shines)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
@@ -157,7 +284,6 @@ class LockOverlayManager(
             setPadding(dp(26), dp(48), dp(26), dp(48))
         }
 
-        // Matte black brand pill ("Lockemup")
         val badge = TextView(context).apply {
             text = "LOCKEMUP · MODE ISTIRAHAT"
             setTextColor(Color.WHITE)
@@ -188,7 +314,6 @@ class LockOverlayManager(
             setLineSpacing(dp(4).toFloat(), 1f)
         }
 
-        // Frosted Glass Countdown Card
         val timerCard = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -242,7 +367,6 @@ class LockOverlayManager(
         )
         timerCard.addView(hintPill)
 
-        // Pastel Rose Emergency Call Pill Button
         val emergencyButton = Button(context).apply {
             text = "Panggilan Darurat"
             isAllCaps = false
@@ -298,20 +422,12 @@ class LockOverlayManager(
 
     private fun openEmergencyDialer() {
         val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-            data = Uri.parse("tel:112")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         try {
             context.startActivity(dialIntent)
         } catch (_: Exception) {
-            val fallback = Intent(Intent.ACTION_DIAL).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            try {
-                context.startActivity(fallback)
-            } catch (_: Exception) {
-                // No dialer available on device
-            }
+            // No dialer available on device
         }
     }
 }

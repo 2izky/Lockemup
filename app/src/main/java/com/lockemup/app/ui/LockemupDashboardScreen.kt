@@ -166,22 +166,13 @@ fun LockemupDashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "My Focus Plan",
-                                fontFamily = TtInterphases,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 26.sp,
-                                color = InkPrimary
-                            )
-                            Text(
-                                text = "Jaga fokus, hentikan doom scrolling",
-                                fontFamily = TtInterphases,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 13.sp,
-                                color = InkSecondary
-                            )
-                        }
+                        Text(
+                            text = "My Focus Plan",
+                            fontFamily = TtInterphases,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 26.sp,
+                            color = InkPrimary
+                        )
 
                         // Quick App Picker Pill
                         Box(
